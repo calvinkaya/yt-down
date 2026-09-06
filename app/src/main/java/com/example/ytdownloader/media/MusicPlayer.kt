@@ -24,14 +24,17 @@ object MusicPlayer {
         exo?.let { return it }
         synchronized(lock) {
             exo?.let { return it }
+            // Capture before entering the ExoPlayer receiver scope below — Player
+            // also exposes an `isPlaying: Boolean` that would shadow this flow.
+            val playingFlow = isPlaying
             val player = ExoPlayer.Builder(context.applicationContext).build().apply {
                 addListener(object : Player.Listener {
                     override fun onIsPlayingChanged(playing: Boolean) {
-                        isPlaying.value = playing
+                        playingFlow.value = playing
                     }
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
-                        if (playbackState == Player.STATE_ENDED) isPlaying.value = false
+                        if (playbackState == Player.STATE_ENDED) playingFlow.value = false
                     }
                 })
             }
