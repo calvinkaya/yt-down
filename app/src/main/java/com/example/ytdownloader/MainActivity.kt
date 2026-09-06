@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Rational
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.zIndex
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -32,14 +34,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.navigation.NavHostController
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
 import com.example.ytdownloader.data.AppState
 import com.example.ytdownloader.data.DownloadKind
 import com.example.ytdownloader.data.FallbackAsk
@@ -47,9 +48,14 @@ import com.example.ytdownloader.data.Mp3Entry
 import com.example.ytdownloader.data.Store
 import com.example.ytdownloader.data.VideoEntry
 import com.example.ytdownloader.download.DownloadManager
+import com.example.ytdownloader.media.MusicPlayer
 import com.example.ytdownloader.ui.navigation.AppDestination
-import com.example.ytdownloader.ui.navigation.AppNavHost
 import com.example.ytdownloader.ui.screens.DownloadActionSheet
+import com.example.ytdownloader.ui.screens.Mp3LibraryScreen
+import com.example.ytdownloader.ui.screens.PlayerScreen
+import com.example.ytdownloader.ui.screens.SettingsScreen
+import com.example.ytdownloader.ui.screens.VideoLibraryScreen
+import com.example.ytdownloader.ui.screens.YouTubeScreen
 import com.example.ytdownloader.ui.theme.YTDownloaderTheme
 import java.time.Instant
 
@@ -68,6 +74,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onDestroy() {
+        super.onDestroy()
+        // The app-wide music player outlives the screens; don't leave audio
+        // running when the activity is actually finished.
+        MusicPlayer.pause()
+    }
+
     private fun maybeRequestNotificationPermission() {
         if (Build.VERSION.SDK_INT >= 33) {
             val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
@@ -78,11 +91,11 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun AppRoot() {
-        val navController = rememberNavController()
         val snackbarHostState = remember { SnackbarHostState() }
 
-        val backStackEntry by navController.currentBackStackEntryAsState()
-        val currentRoute = backStackEntry?.destination?.route
+        // The active tab. Tabs never dispose their screens (see AppTabs), which
+        // is what keeps the YouTube WebView and playback alive across switches.
+        var currentTab by rememberSaveable { mutableStateOf(AppDestination.YouTube.route) }
 
         var sheetVideoId by remember { mutableStateOf<String?>(null) }
         var fallbackAsk by remember { mutableStateOf<FallbackAsk?>(null) }
@@ -93,18 +106,18 @@ class MainActivity : ComponentActivity() {
                 when (Store.getSettings().defaultAction) {
                     "video" -> {
                         DownloadManager.request(id, DownloadKind.VIDEO)
-                        navigateTo(navController, AppDestination.Player.route)
+                        currentTab = AppDestination.Player.route
                     }
                     "mp3" -> {
                         DownloadManager.request(id, DownloadKind.MP3)
-                        navigateTo(navController, AppDestination.Music.route)
+                        currentTab = AppDestination.Music.route
                     }
                     else -> sheetVideoId = id
                 }
             }
         }
 
-        // Download completion → navigate + play + (native) PiP.
+        // Download completion → play + (native) PiP for fresh videos.
         LaunchedEffect(Unit) {
             AppState.done.collect { event ->
                 when (event.kind) {
@@ -116,7 +129,7 @@ class MainActivity : ComponentActivity() {
                             height = event.height ?: 0,
                             downloadedAt = Instant.now().toString(),
                         )
-                        navigateTo(navController, AppDestination.Player.route)
+                        currentTab = AppDestination.Player.route
                         if (!event.cached && Store.getSettings().pictureInPicture) {
                             enterPip()
                         }
@@ -131,7 +144,7 @@ class MainActivity : ComponentActivity() {
                             durationSec = event.durationSec ?: 0,
                             downloadedAt = Instant.now().toString(),
                         )
-                        navigateTo(navController, AppDestination.Music.route)
+                        currentTab = AppDestination.Music.route
                     }
                 }
             }
@@ -155,8 +168,8 @@ class MainActivity : ComponentActivity() {
                 NavigationBar {
                     AppDestination.entries.forEach { dest ->
                         NavigationBarItem(
-                            selected = currentRoute == dest.route,
-                            onClick = { navigateTo(navController, dest.route) },
+                            selected = currentTab == dest.route,
+                            onClick = { currentTab = dest.route },
                             icon = { Icon(dest.icon, contentDescription = dest.label) },
                             label = { Text(dest.label) },
                         )
@@ -165,14 +178,20 @@ class MainActivity : ComponentActivity() {
             },
         ) { padding ->
             Box(Modifier.padding(padding).fillMaxSize()) {
+                // All tab screens stay composed; only the active one is shown.
+                AppTabs(current = currentTab)
                 if (progress != null) {
                     LinearProgressIndicator(
                         progress = { (progress!!.percent / 100.0).toFloat() },
                         modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter),
                     )
                 }
-                AppNavHost(navController)
             }
+        }
+
+        // Back → the YouTube tab first, like the old NavHost back stack did.
+        BackHandler(enabled = currentTab != AppDestination.YouTube.route) {
+            currentTab = AppDestination.YouTube.route
         }
 
         // Bottom sheet for tap (default action "ask").
@@ -181,12 +200,12 @@ class MainActivity : ComponentActivity() {
                 onDismiss = { sheetVideoId = null },
                 onVideo = {
                     DownloadManager.request(id, DownloadKind.VIDEO)
-                    navigateTo(navController, AppDestination.Player.route)
+                    currentTab = AppDestination.Player.route
                     sheetVideoId = null
                 },
                 onMp3 = {
                     DownloadManager.request(id, DownloadKind.MP3)
-                    navigateTo(navController, AppDestination.Music.route)
+                    currentTab = AppDestination.Music.route
                     sheetVideoId = null
                 },
             )
@@ -229,16 +248,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun navigateTo(navController: NavHostController, route: String) {
-        if (navController.currentDestination?.route != route) {
-            navController.navigate(route) {
-                popUpTo(navController.graph.startDestinationId) { saveState = true }
-                launchSingleTop = true
-                restoreState = true
-            }
-        }
-    }
-
     private fun enterPip() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             runCatching {
@@ -247,6 +256,37 @@ class MainActivity : ComponentActivity() {
                         .setAspectRatio(Rational(16, 9))
                         .build()
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Keep-alive tab host. Every destination screen is always composed (they sit in
+ * a stacked Box); the inactive ones are alpha-faded behind the active one. This
+ * is what fixes:
+ *  - YouTube WebView resetting to home on tab switch (never disposed),
+ *  - music/video stopping when you leave the Music/Player tab (players are
+ *    never released — and the MP3 player is a singleton, MusicPlayer).
+ */
+@Composable
+private fun AppTabs(current: String) {
+    Box(Modifier.fillMaxSize()) {
+        AppDestination.entries.forEach { dest ->
+            val active = dest.route == current
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .zIndex(if (active) 1f else 0f)
+                    .alpha(if (active) 1f else 0f),
+            ) {
+                when (dest) {
+                    AppDestination.YouTube -> YouTubeScreen()
+                    AppDestination.Player -> PlayerScreen()
+                    AppDestination.Videos -> VideoLibraryScreen()
+                    AppDestination.Music -> Mp3LibraryScreen()
+                    AppDestination.Settings -> SettingsScreen()
+                }
             }
         }
     }

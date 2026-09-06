@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat
 import com.example.ytdownloader.MainActivity
 import com.example.ytdownloader.R
 import com.example.ytdownloader.data.AppState
+import com.example.ytdownloader.log.AppLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,6 +38,7 @@ class DownloadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        AppLog.i("DownloadService", "started (foreground)")
         startForegroundCompat(buildNotification("Starting download…", indeterminate = true))
         scope.launch {
             AppState.progress.collect { p ->
@@ -93,6 +95,7 @@ class DownloadService : Service() {
     }
 
     override fun onDestroy() {
+        AppLog.i("DownloadService", "stopped")
         scope.cancel()
         super.onDestroy()
     }

@@ -31,14 +31,13 @@ Specs: `../ANDROID_PORT_PLAN.md` and `../ANDROID_PORT_PROMPT.md`.
 | Lifecycle | 2.8.3 |
 | Coroutines | 1.8.1 |
 | Media3 | 1.4.0 |
-| youtubedl-android (`library` + `ffmpeg`) | **0.17.4** ⚠️ re-verify on first sync |
+| youtubedl-android (`library` + `ffmpeg`) | **0.19.0** (confirmed working on-device) |
+| androidx.documentfile | 1.0.1 |
 | JUnit | 4.13.2 |
 
-> ⚠️ **Re-verify `youtubedlAndroid` on first sync.** It was pinned from public
-> release info (0.17.4 confirmed). If JitPack can't resolve it, bump to the latest
-> release tag on <https://github.com/yausername/youtubedl-android/releases> and
-> re-check the `YoutubeDL` / `YoutubeDLRequest` / `DownloadProgressCallback` API.
-> Gradle: `8.7`.
+> Gradle: `8.7`. The 0.19.0 coordinates live at
+> `io.github.deniscerri.youtubedl-android` (an early fork moved off JitPack;
+> package names are still `com.yausername.*`).
 
 ## 3. Build (on the dev machine — JDK 17 + Android Studio / Android SDK 34)
 
@@ -120,8 +119,15 @@ Xiaomi aggressively kills background apps. After install:
   uses ffmpeg via yt-dlp's postprocessor. (`Mp3Converter` builds that command.)
 - **JSON via platform `org.json`** instead of kotlinx-serialization (avoids the
   serialization compiler plugin; the plan explicitly allowed org.json).
-- **Folders shown read-only** in Settings (SAF folder picker + MediaStore export
-  are Phase 3). Defaults are app-specific `Movies/YTDownloader` / `Music/YTDownloader`.
+- **Folders:** download/MP3 folders are app-specific by default (no permissions).
+  **MP3 export** (Settings) lets you pick any folder via the system document
+  picker; completed MP3s are copied there automatically and "Export all MP3s
+  now" copies existing ones (media-player rescan may lag slightly).
+- **Tab host:** tabs are kept alive (no NavHost disposal) so the YouTube WebView,
+  page history and playback survive tab switches; system Back returns to the
+  YouTube tab.
+- **Console log:** in-app log under Settings (view/share/clear), written to
+  Logcat + `filesDir/app_log.txt`, includes WebView console errors and crashes.
 - **Music tab icon** uses a star (core icon set); purely cosmetic.
 
 ## 9. Legal note

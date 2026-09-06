@@ -64,4 +64,7 @@ data class Settings(
     val pictureInPicture: Boolean = true,
     val mp3BitrateKbps: Int = 192,        // 320 | 192 | 128
     val defaultAction: String = "ask",    // "video" | "mp3" | "ask"
+    // SAF tree URI of the user-chosen MP3 export folder ("" = not set). When
+    // set, every new MP3 download is copied there (see Mp3Exporter).
+    val mp3ExportUri: String = "",
 )

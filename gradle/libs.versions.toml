@@ -9,6 +9,7 @@ navigationCompose = "2.7.7"
 coroutines = "1.8.1"
 media3 = "1.4.0"
 youtubedlAndroid = "0.19.0"
+documentfile = "1.0.1"
 junit = "4.13.2"
 
 [libraries]
@@ -29,6 +30,7 @@ androidx-media3-exoplayer = { group = "androidx.media3", name = "media3-exoplaye
 androidx-media3-ui = { group = "androidx.media3", name = "media3-ui", version.ref = "media3" }
 youtubedl-android = { group = "io.github.deniscerri.youtubedl-android", name = "library", version.ref = "youtubedlAndroid" }
 youtubedl-android-ffmpeg = { group = "io.github.deniscerri.youtubedl-android", name = "ffmpeg", version.ref = "youtubedlAndroid" }
+androidx-documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentfile" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 [plugins]

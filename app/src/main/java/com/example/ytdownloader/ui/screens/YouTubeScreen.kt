@@ -3,6 +3,9 @@ package com.example.ytdownloader.ui.screens
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
+import android.webkit.ConsoleMessage
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -30,6 +33,7 @@ import com.example.ytdownloader.bridge.InterceptorJs
 import com.example.ytdownloader.bridge.VideoId
 import com.example.ytdownloader.bridge.YouTubeBridge
 import com.example.ytdownloader.data.AppState
+import com.example.ytdownloader.log.AppLog
 import kotlinx.coroutines.launch
 
 private const val YOUTUBE_URL = "https://m.youtube.com/"
@@ -81,7 +85,27 @@ fun YouTubeScreen() {
 
                     addJavascriptInterface(bridge, "AndroidBridge")
 
+                    // Log the page's console (errors/warnings) so WebView issues
+                    // are visible in the in-app Console log.
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
+                            when (consoleMessage.messageLevel()) {
+                                ConsoleMessage.MessageLevel.ERROR ->
+                                    AppLog.e("webview", "${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})")
+                                ConsoleMessage.MessageLevel.WARNING ->
+                                    AppLog.w("webview", consoleMessage.message())
+                                else -> Unit
+                            }
+                            return super.onConsoleMessage(consoleMessage)
+                        }
+                    }
+
                     webViewClient = object : WebViewClient() {
+                        override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                            super.onPageStarted(view, url, favicon)
+                            AppLog.i("YouTubeScreen", "page started: $url")
+                        }
+
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                             val url = request.url.toString()
                             val id = VideoId.extract(url)
@@ -106,8 +130,19 @@ fun YouTubeScreen() {
                             if (id != null) emitTap(id)
                         }
 
+                        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                            super.onReceivedError(view, request, error)
+                            if (request.isForMainFrame) {
+                                AppLog.e(
+                                    "YouTubeScreen",
+                                    "page error ${error.errorCode} on ${request.url}: ${error.description}",
+                                )
+                            }
+                        }
+
                         override fun onPageFinished(view: WebView, url: String?) {
                             super.onPageFinished(view, url)
+                            AppLog.i("YouTubeScreen", "page finished: $url")
                             view.evaluateJavascript(InterceptorJs.SCRIPT, null)
                         }
                     }
@@ -121,5 +156,6 @@ fun YouTubeScreen() {
 }
 
 private fun emitTap(videoId: String) {
+    AppLog.i("YouTubeScreen", "nav fallback tap: $videoId")
     AppState.scope.launch { AppState.videoTap.emit(videoId) }
 }

@@ -24,24 +24,26 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
-import androidx.media3.common.MediaItem
-import androidx.media3.exoplayer.ExoPlayer
 import com.example.ytdownloader.data.AppState
 import com.example.ytdownloader.data.DownloadKind
 import com.example.ytdownloader.data.Mp3Entry
 import com.example.ytdownloader.download.DownloadManager
+import com.example.ytdownloader.media.MusicPlayer
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -51,24 +53,32 @@ fun Mp3LibraryScreen() {
     val scope = rememberCoroutineScope()
     val entries by AppState.mp3Lib.collectAsState()
     val nowPlaying by AppState.nowPlayingMp3.collectAsState()
+    val isPlaying by MusicPlayer.isPlaying.collectAsState()
 
     val sorted = entries.sortedByDescending { it.downloadedAt }
 
-    val exoPlayer = remember { ExoPlayer.Builder(context).build() }
+    var positionMs by remember { mutableStateOf(0L) }
+    var dragging by remember { mutableStateOf(false) }
+    var dragValue by remember { mutableStateOf(0f) }
 
+    // Start/stop the shared MusicPlayer when the "now playing" target changes.
     LaunchedEffect(nowPlaying?.filePath) {
         if (nowPlaying != null) {
-            exoPlayer.setMediaItem(MediaItem.fromUri(nowPlaying!!.filePath))
-            exoPlayer.prepare()
-            exoPlayer.playWhenReady = true
+            MusicPlayer.playFile(context, nowPlaying!!.filePath)
         } else {
-            exoPlayer.stop()
-            exoPlayer.clearMediaItems()
+            MusicPlayer.stopAndClear()
         }
     }
 
-    DisposableEffect(Unit) {
-        onDispose { exoPlayer.release() }
+    // Position ticker for the seek bar (skipped while the user drags, and while
+    // paused — position updates then come from the seek itself).
+    LaunchedEffect(Unit) {
+        while (true) {
+            if (!dragging && MusicPlayer.isPlaying.value) {
+                positionMs = MusicPlayer.positionMs()
+            }
+            delay(500)
+        }
     }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
@@ -85,13 +95,50 @@ fun Mp3LibraryScreen() {
                     Text(np.title.ifBlank { np.videoId }, style = MaterialTheme.typography.titleMedium)
                     Text(np.artist, style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(8.dp))
+
+                    // Seek bar (issue B). Duration comes from the player once the
+                    // track is prepared; fall back to the entry's metadata.
+                    val durationMs = MusicPlayer.durationMs()
+                        .takeIf { it > 0 }
+                        ?: (np.durationSec * 1000L).takeIf { it > 0 }
+                        ?: 0L
+                    if (durationMs > 0) {
+                        Slider(
+                            value = if (dragging) dragValue else positionMs.toFloat().coerceIn(0f, durationMs.toFloat()),
+                            onValueChange = { dragging = true; dragValue = it },
+                            onValueChangeFinished = {
+                                MusicPlayer.seekTo(dragValue.toLong())
+                                positionMs = dragValue.toLong()
+                                dragging = false
+                            },
+                            valueRange = 0f..durationMs.toFloat(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(Modifier.fillMaxWidth()) {
+                            Text(
+                                formatMs(positionMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                formatMs(durationMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                    }
+
                     Row {
-                        IconButton(onClick = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() }) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = "Play/Pause")
+                        IconButton(onClick = { MusicPlayer.toggle(context) }) {
+                            Icon(
+                                Icons.Default.PlayArrow,
+                                contentDescription = if (isPlaying) "Pause" else "Play",
+                            )
                         }
                         IconButton(onClick = {
-                            exoPlayer.stop()
-                            exoPlayer.clearMediaItems()
+                            MusicPlayer.stopAndClear()
                             AppState.nowPlayingMp3.value = null
                         }) {
                             Icon(Icons.Default.Close, contentDescription = "Stop")
@@ -139,7 +186,15 @@ fun Mp3LibraryScreen() {
                                 IconButton(onClick = { shareMp3(context, entry) }) {
                                     Icon(Icons.Default.Share, contentDescription = "Share")
                                 }
-                                IconButton(onClick = { scope.launch { DownloadManager.deleteMp3(entry.videoId) } }) {
+                                IconButton(onClick = {
+                                    scope.launch {
+                                        DownloadManager.deleteMp3(entry.videoId)
+                                        if (AppState.nowPlayingMp3.value?.videoId == entry.videoId) {
+                                            AppState.nowPlayingMp3.value = null
+                                            MusicPlayer.stopAndClear()
+                                        }
+                                    }
+                                }) {
                                     Icon(Icons.Default.Delete, contentDescription = "Delete")
                                 }
                             }

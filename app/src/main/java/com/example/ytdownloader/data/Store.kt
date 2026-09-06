@@ -63,6 +63,7 @@ object Store {
             pictureInPicture = prefs.getBoolean("pictureInPicture", true),
             mp3BitrateKbps = bitrate,
             defaultAction = action,
+            mp3ExportUri = prefs.getString("mp3ExportUri", null)?.takeIf { it.isNotBlank() } ?: "",
         )
     }
 
@@ -85,6 +86,7 @@ object Store {
             .putBoolean("pictureInPicture", s.pictureInPicture)
             .putInt("mp3BitrateKbps", s.mp3BitrateKbps)
             .putString("defaultAction", s.defaultAction)
+            .putString("mp3ExportUri", s.mp3ExportUri)
             .apply()
 
         runCatching { File(s.downloadDir).mkdirs() }

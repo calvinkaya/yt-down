@@ -65,6 +65,7 @@ dependencies {
     implementation(libs.androidx.media3.ui)
     implementation(libs.youtubedl.android)
     implementation(libs.youtubedl.android.ffmpeg)
+    implementation(libs.androidx.documentfile)
 
     testImplementation(libs.junit)
 

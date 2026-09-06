@@ -11,6 +11,7 @@ import com.example.ytdownloader.data.FallbackOption
 import com.example.ytdownloader.data.Mp3Entry
 import com.example.ytdownloader.data.Store
 import com.example.ytdownloader.data.VideoEntry
+import com.example.ytdownloader.log.AppLog
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import com.yausername.youtubedl_android.YoutubeDLResponse
@@ -56,19 +57,25 @@ object DownloadManager {
 
     fun request(videoId: String, kind: DownloadKind) {
         if (videoId.isBlank()) return
+        AppLog.i("DownloadManager", "request ${kind.name} $videoId")
         val k = key(videoId, kind)
         synchronized(inFlight) {
-            if (inFlight.contains(k)) return
+            if (inFlight.contains(k)) {
+                AppLog.i("DownloadManager", "request ${kind.name} $videoId already queued/running")
+                return
+            }
             inFlight.add(k)
         }
         queue.trySend(Request(videoId, kind))
     }
 
     fun answerFallback(videoId: String, height: Int) {
+        AppLog.i("DownloadManager", "fallback answered $videoId -> ${height}p")
         pendingAsks.remove(videoId)?.complete(height)
     }
 
     fun cancelFallback(videoId: String) {
+        AppLog.w("DownloadManager", "fallback cancelled $videoId")
         pendingAsks.remove(videoId)?.complete(null)
     }
 
@@ -120,6 +127,7 @@ object DownloadManager {
     private suspend fun processLoop() {
         for (req in queue) {
             AppState.downloaderReady.await() // wait for init + yt-dlp update
+            AppLog.i("DownloadManager", "processing ${req.kind.name} ${req.videoId}")
             try {
                 when (req.kind) {
                     DownloadKind.VIDEO -> openVideoFlow(req.videoId)
@@ -129,6 +137,8 @@ object DownloadManager {
                 val raw = e.message ?: "Download failed."
                 val initErr = AppState.initError.value
                 val msg = if (raw.contains("not initialis", ignoreCase = true) && initErr != null) initErr else raw
+                AppLog.e("DownloadManager", "${req.kind.name} ${req.videoId} failed: $msg")
+                AppLog.e("DownloadManager", e)
                 AppState.error.emit(ErrorEvent(req.videoId, msg))
             } finally {
                 val empty: Boolean
@@ -150,6 +160,7 @@ object DownloadManager {
         // §7.2 step 1 — dedup: play instantly if entry exists AND file is on disk.
         val entry = Store.findVideo(videoId)
         if (entry != null && File(entry.filePath).exists()) {
+            AppLog.i("DownloadManager", "video $videoId cached -> play")
             AppState.done.emit(
                 DoneEvent(
                     videoId = videoId,
@@ -218,6 +229,7 @@ object DownloadManager {
         val newEntry = VideoEntry(videoId, title, finalFile.absolutePath, target, Instant.now().toString())
         Store.upsertVideo(newEntry)
         Store.refreshLibraries()
+        AppLog.i("DownloadManager", "video $videoId downloaded -> ${finalFile.absolutePath}")
         AppState.done.emit(
             DoneEvent(
                 videoId = videoId,
@@ -238,6 +250,7 @@ object DownloadManager {
         // Dedup in mp3Library.json (independent of the video library).
         val entry = Store.findMp3(videoId)
         if (entry != null && File(entry.filePath).exists()) {
+            AppLog.i("DownloadManager", "mp3 $videoId cached -> play")
             AppState.done.emit(
                 DoneEvent(
                     videoId = videoId,
@@ -303,6 +316,14 @@ object DownloadManager {
         )
         Store.upsertMp3(mp3Entry)
         Store.refreshLibraries()
+        AppLog.i("DownloadManager", "mp3 $videoId downloaded -> ${finalFile.absolutePath}")
+
+        // Auto-export to the user-chosen folder (no-op unless one is set).
+        val exportErr = Mp3Exporter.exportIfConfigured(Store.getContext(), mp3Entry)
+        if (exportErr != null) {
+            AppState.error.emit(ErrorEvent(videoId, "Export to your folder failed: $exportErr"))
+        }
+
         AppState.done.emit(
             DoneEvent(
                 videoId = videoId,
@@ -323,6 +344,7 @@ object DownloadManager {
         val deferred = CompletableDeferred<Int?>()
         pendingAsks[videoId] = deferred
         val preferredNum = preferred.toIntOrNull() ?: 0
+        AppLog.w("DownloadManager", "asking fallback $videoId preferred=$preferred options=$heights")
         AppState.fallback.emit(
             FallbackAsk(
                 videoId = videoId,
