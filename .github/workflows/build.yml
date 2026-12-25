@@ -9,22 +9,36 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
 
+      # Use the Android command-line tools that already ship with ubuntu-latest
+      # instead of android-actions/setup-android@v3, which always runs
+      # `sdkmanager tools` and fails with "Failed to find package 'tools'"
+      # because Google retired the old "tools" package.
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept licenses and install platform 34
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "Using Android SDK at $SDK"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
 
+          SDKMGR="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMGR" ]; then
+            SDKMGR="$(command -v sdkmanager)"
+          fi
+          echo "Using sdkmanager at $SDKMGR"
+          "$SDKMGR" --version
+
+          yes | "$SDKMGR" --licenses > /dev/null || true
+          "$SDKMGR" --install "platforms;android-34" "build-tools;34.0.0"
+
+      # gradle/wrapper/gradle-wrapper.jar is not in the repo, so fetch Gradle directly.
       - name: Download Gradle 8.7
         run: |
           curl -fL -o gradle.zip https://services.gradle.org/distributions/gradle-8.7-bin.zip
